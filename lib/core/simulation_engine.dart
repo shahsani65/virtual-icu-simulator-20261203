@@ -78,7 +78,6 @@ class SimulationEngine {
     );
 
     // PEEP improves recruitment in this scenario but can reduce venous return.
-    final peepEffect = (p.peep - 10) * 0.018;
     p.shuntFraction = _clamp(
       0.35 - (p.peep - 10) * 0.012 + edemaPenalty * 0.025,
       0.08, 0.75,
