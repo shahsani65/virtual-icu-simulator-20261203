@@ -1,26 +1,137 @@
 name: Build Virtual ICU Simulator
+
 on:
   workflow_dispatch:
   push:
     branches: [ main ]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
       - run: flutter create --platforms=android --org com.virtualicusimulator .
-      # flutter create generates a template widget test for a different starter app.
+
+      - name: Configure permanent Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import os, base64, pathlib, re
+
+          android = pathlib.Path("android")
+          app = android / "app"
+          app.mkdir(parents=True, exist_ok=True)
+
+          keystore = base64.b64decode(os.environ["ANDROID_KEYSTORE_BASE64"])
+          (app / "virtualicu-release.jks").write_bytes(keystore)
+
+          def escape_prop(value):
+              return str(value).replace("\\", "\\\\").replace(":", "\\:").replace("=", "\\=").replace("#", "\\#").replace("!", "\\!")
+
+          props = {
+              "storePassword": os.environ["ANDROID_KEYSTORE_PASSWORD"],
+              "keyPassword": os.environ["ANDROID_KEY_PASSWORD"],
+              "keyAlias": os.environ["ANDROID_KEY_ALIAS"],
+              "storeFile": "virtualicu-release.jks",
+          }
+          (android / "key.properties").write_text(
+              "".join(f"{k}={escape_prop(v)}\n" for k, v in props.items())
+          )
+
+          kts = app / "build.gradle.kts"
+          groovy = app / "build.gradle"
+
+          if kts.exists():
+              path = kts
+              s = path.read_text()
+              imports = 'import java.util.Properties\nimport java.io.FileInputStream\n\n'
+              if "import java.util.Properties" not in s:
+                  s = imports + s
+              loader = '''
+          val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+
+          '''
+              s = s.replace("android {", loader + "android {", 1)
+              signing = '''
+              signingConfigs {
+                  create("release") {
+                      keyAlias = keystoreProperties["keyAlias"] as String
+                      keyPassword = keystoreProperties["keyPassword"] as String
+                      storeFile = file(keystoreProperties["storeFile"] as String)
+                      storePassword = keystoreProperties["storePassword"] as String
+                  }
+              }
+
+          '''
+              s = s.replace("    buildTypes {", signing + "    buildTypes {", 1)
+          elif groovy.exists():
+              path = groovy
+              s = path.read_text()
+              loader = '''
+          def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file('key.properties')
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+          }
+
+          '''
+              s = s.replace("android {", loader + "android {", 1)
+              signing = '''
+              signingConfigs {
+                  release {
+                      keyAlias keystoreProperties['keyAlias']
+                      keyPassword keystoreProperties['keyPassword']
+                      storeFile file(keystoreProperties['storeFile'])
+                      storePassword keystoreProperties['storePassword']
+                  }
+              }
+
+          '''
+              s = s.replace("    buildTypes {", signing + "    buildTypes {", 1)
+          else:
+              raise SystemExit("ERROR: Flutter app Gradle file not found")
+
+          s, kts_count = re.subn(
+              r'signingConfig\s*=\s*signingConfigs\.getByName\(["\']debug["\']\)',
+              'signingConfig = signingConfigs.getByName("release")',
+              s
+          )
+          s, groovy_count = re.subn(
+              r'signingConfig\s*=?\s*signingConfigs\.debug\b',
+              'signingConfig = signingConfigs.release',
+              s
+          )
+          count = kts_count + groovy_count
+          if count != 1:
+              raise SystemExit(f"ERROR: Expected one debug signing reference, found {count}")
+
+          path.write_text(s)
+          print("Permanent release signing configured.")
+          PY
+
       - run: rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
       - run: flutter build apk --release
+
       - uses: actions/upload-artifact@v4
         with:
           name: Virtual-ICU-Simulator-APK
