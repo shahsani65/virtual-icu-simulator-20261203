@@ -30,7 +30,7 @@ jobs:
       - name: Parse project and scripts
         run: |
           set -o pipefail
-          godot --headless --editor --path godot --quit 2>&1 | tee godot_parse.log
+          godot --headless --editor --path "$GITHUB_WORKSPACE/godot" --quit 2>&1 | tee godot_parse.log
           if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' godot_parse.log; then
             echo "Godot parsing failed."
             exit 1
@@ -39,7 +39,7 @@ jobs:
       - name: Load and run ICU scene
         run: |
           set -o pipefail
-          godot --headless --path godot --quit-after 5 2>&1 | tee godot_scene.log
+          godot --headless --path "$GITHUB_WORKSPACE/godot" --quit-after 5 2>&1 | tee godot_scene.log
           if grep -E 'SCRIPT ERROR|Parse Error|ERROR:' godot_scene.log; then
             echo "ICU scene validation failed."
             exit 1
