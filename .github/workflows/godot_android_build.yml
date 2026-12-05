@@ -2,6 +2,12 @@ name: Godot Android Release Build
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - rebuild/clinical-engine
+    paths:
+      - 'godot/**'
+      - '.github/workflows/godot_android_build.yml'
 
 permissions:
   contents: read
